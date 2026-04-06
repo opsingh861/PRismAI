@@ -1,0 +1,25 @@
+{
+  "name": "@prismai/analytics-consumer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint \"src/**/*.ts\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "pnpm run build && node dist/migrations/run-migrations.js"
+  },
+  "dependencies": {
+    "@prismai/event-bus": "workspace:*",
+    "@prismai/shared": "workspace:*",
+    "kafkajs": "^2.2.4",
+    "pg": "^8.13.1",
+    "redis": "^4.7.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.20.0"
+  }
+}
