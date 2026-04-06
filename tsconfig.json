@@ -1,0 +1,15 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/shared" },
+    { "path": "packages/webhook-service" },
+    { "path": "packages/event-bus" },
+    { "path": "packages/diff-extractor" },
+    { "path": "packages/review-orchestrator" },
+    { "path": "packages/vcs-adapter" },
+    { "path": "packages/analytics-consumer" },
+    { "path": "packages/analytics-api" },
+    { "path": "packages/dashboard" }
+  ]
+}
+

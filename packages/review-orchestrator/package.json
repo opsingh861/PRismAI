@@ -1,0 +1,21 @@
+{
+  "name": "@prismai/review-orchestrator",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint \"src/**/*.ts\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@prismai/event-bus": "workspace:*",
+    "@langchain/core": "^0.3.68",
+    "@langchain/langgraph": "^0.2.56",
+    "@prismai/shared": "workspace:*"
+  }
+}
+
