@@ -1,0 +1,24 @@
+{
+  "name": "@prismai/diff-extractor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint \"src/**/*.ts\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@octokit/auth-app": "^7.1.5",
+    "@octokit/core": "^6.1.4",
+    "@prismai/event-bus": "workspace:*",
+    "@prismai/shared": "workspace:*",
+    "js-tiktoken": "^1.0.19",
+    "kafkajs": "^2.2.4",
+    "redis": "^4.7.0"
+  }
+}
+

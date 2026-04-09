@@ -1,0 +1,395 @@
+version: "3.9"
+
+x-prismai-env: &prismai-env
+  NODE_ENV: ${NODE_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  WEBHOOK_SERVICE_PORT: ${WEBHOOK_SERVICE_PORT:-3001}
+  DIFF_EXTRACTOR_PORT: ${DIFF_EXTRACTOR_PORT:-3002}
+  REVIEW_ORCHESTRATOR_PORT: ${REVIEW_ORCHESTRATOR_PORT:-3003}
+  REVIEW_ORCHESTRATOR_METRICS_PORT: ${REVIEW_ORCHESTRATOR_METRICS_PORT:-9103}
+  VCS_ADAPTER_METRICS_PORT: ${VCS_ADAPTER_METRICS_PORT:-9106}
+  ANALYTICS_API_PORT: ${ANALYTICS_API_PORT:-3004}
+  DASHBOARD_PORT: ${DASHBOARD_PORT:-3000}
+  KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:29092}
+  KAFKA_CLIENT_ID: ${KAFKA_CLIENT_ID:-prismai}
+  KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-prismai-group}
+  KAFKA_TOPIC_PR_CREATED: ${KAFKA_TOPIC_PR_CREATED:-pr.created}
+  KAFKA_TOPIC_PR_UPDATED: ${KAFKA_TOPIC_PR_UPDATED:-pr.updated}
+  KAFKA_TOPIC_REVIEW_REQUESTED: ${KAFKA_TOPIC_REVIEW_REQUESTED:-review.requested}
+  KAFKA_TOPIC_REVIEW_COMPLETED: ${KAFKA_TOPIC_REVIEW_COMPLETED:-review.completed}
+  KAFKA_TOPIC_ANALYTICS_EVENTS: ${KAFKA_TOPIC_ANALYTICS_EVENTS:-analytics.events}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+  CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-604800}
+  DATABASE_URL: ${DATABASE_URL:-postgresql://prismai:prismai@timescaledb:5432/prismai}
+  TIMESCALE_SSL: ${TIMESCALE_SSL:-false}
+  GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-replace-me}
+  GITHUB_APP_ID: ${GITHUB_APP_ID:-0}
+  GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-replace-me}
+  GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-0}
+  LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-replace-me}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+  VLLM_BASE_URL: ${VLLM_BASE_URL:-http://vllm:8000}
+  MAX_TOKENS_PER_CHUNK: ${MAX_TOKENS_PER_CHUNK:-4000}
+  OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-prismai}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+
+x-infra-defaults: &infra-defaults
+  restart: unless-stopped
+  cpus: 0.75
+  mem_limit: 512m
+  deploy:
+    resources:
+      limits:
+        cpus: "0.75"
+        memory: 512M
+      reservations:
+        cpus: "0.10"
+        memory: 128M
+
+x-app-defaults: &app-defaults
+  restart: on-failure:5
+  cpus: 1.5
+  mem_limit: 1024m
+  deploy:
+    resources:
+      limits:
+        cpus: "1.5"
+        memory: 1024M
+      reservations:
+        cpus: "0.25"
+        memory: 256M
+
+x-observability-defaults: &observability-defaults
+  restart: unless-stopped
+  cpus: 1.0
+  mem_limit: 768m
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 768M
+      reservations:
+        cpus: "0.20"
+        memory: 192M
+
+services:
+  zookeeper:
+    <<: *infra-defaults
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: prismai-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    healthcheck:
+      test: ["CMD-SHELL", "echo srvr | nc localhost 2181 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 8
+      start_period: 20s
+
+  kafka:
+    <<: *infra-defaults
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: prismai-kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    ports:
+      - "9092:9092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  redis:
+    <<: *infra-defaults
+    image: redis:7-alpine
+    container_name: prismai-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  timescaledb:
+    <<: *infra-defaults
+    image: timescale/timescaledb:latest-pg16
+    container_name: prismai-timescaledb
+    environment:
+      POSTGRES_DB: prismai
+      POSTGRES_USER: prismai
+      POSTGRES_PASSWORD: prismai
+    ports:
+      - "5432:5432"
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prismai -d prismai"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  webhook-service:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/webhook-service/Dockerfile
+    container_name: prismai-webhook-service
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *prismai-env
+      OTEL_SERVICE_NAME: webhook-service
+    ports:
+      - "${WEBHOOK_SERVICE_PORT:-3001}:3001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3001/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  diff-extractor:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/diff-extractor/Dockerfile
+    container_name: prismai-diff-extractor
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *prismai-env
+      OTEL_SERVICE_NAME: diff-extractor
+    healthcheck:
+      test: ["CMD-SHELL", "ps -o args= 1 | grep -q \"node packages/diff-extractor/dist/index.js\""]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 25s
+
+  review-orchestrator:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/review-orchestrator/Dockerfile
+    container_name: prismai-review-orchestrator
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *prismai-env
+      OTEL_SERVICE_NAME: review-orchestrator
+    ports:
+      - "${REVIEW_ORCHESTRATOR_METRICS_PORT:-9103}:9103"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9103/metrics || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  vcs-adapter:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/vcs-adapter/Dockerfile
+    container_name: prismai-vcs-adapter
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *prismai-env
+      OTEL_SERVICE_NAME: vcs-adapter
+    ports:
+      - "${VCS_ADAPTER_METRICS_PORT:-9106}:9106"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9106/metrics || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  analytics-consumer:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/analytics-consumer/Dockerfile
+    container_name: prismai-analytics-consumer
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    environment:
+      <<: *prismai-env
+      OTEL_SERVICE_NAME: analytics-consumer
+    healthcheck:
+      test: ["CMD-SHELL", "ps -o args= 1 | grep -q \"node packages/analytics-consumer/dist/index.js\""]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 25s
+
+  analytics-api:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/analytics-api/Dockerfile
+    container_name: prismai-analytics-api
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    environment:
+      <<: *prismai-env
+      OTEL_SERVICE_NAME: analytics-api
+    ports:
+      - "3004:3004"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3004/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  dashboard:
+    <<: *app-defaults
+    build:
+      context: .
+      dockerfile: packages/dashboard/Dockerfile
+    container_name: prismai-dashboard
+    depends_on:
+      analytics-api:
+        condition: service_healthy
+    ports:
+      - "${DASHBOARD_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost/ || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  prometheus:
+    <<: *observability-defaults
+    image: prom/prometheus:v2.54.1
+    container_name: prismai-prometheus
+    depends_on:
+      analytics-api:
+        condition: service_healthy
+      review-orchestrator:
+        condition: service_healthy
+      vcs-adapter:
+        condition: service_healthy
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 25s
+
+  grafana:
+    <<: *observability-defaults
+    image: grafana/grafana:11.1.4
+    container_name: prismai-grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3005:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  kafka-ui:
+    <<: *infra-defaults
+    image: provectuslabs/kafka-ui:latest
+    container_name: prismai-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+      DYNAMIC_CONFIG_ENABLED: "true"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:
+  redis_data:
+  timescaledb_data:
+  prometheus_data:
+  grafana_data:
