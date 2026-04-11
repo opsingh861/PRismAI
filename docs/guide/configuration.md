@@ -91,7 +91,7 @@ Copy `.env.example` to `.env` and fill in the values marked **required**.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `CACHE_TTL_SECONDS` | `60` | Analytics API Redis cache TTL (capped at 60 s) |
+| `CACHE_TTL_SECONDS` | `604800` | Shared cache TTL environment variable; the Analytics API reuses this value for Redis response caching but caps the effective TTL at `60` seconds |
 
 ## Docker Compose defaults
 
