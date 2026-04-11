@@ -10,7 +10,10 @@
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",
     "format": "prettier --check .",
-    "format:write": "prettier --write ."
+    "format:write": "prettier --write .",
+    "docs:dev": "pnpm --filter @prismai/docs dev",
+    "docs:build": "pnpm --filter @prismai/docs build",
+    "docs:preview": "pnpm --filter @prismai/docs preview"
   },
   "devDependencies": {
     "@eslint/js": "^9.12.0",
