@@ -3,4 +3,6 @@ dist
 .env
 coverage
 *.log
+docs/.vitepress/dist
+docs/.vitepress/cache
 
